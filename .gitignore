@@ -1,0 +1,4 @@
+node_utama/secrets.h
+*.bin
+*.elf
+.vscode/
