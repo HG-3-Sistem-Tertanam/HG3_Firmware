@@ -3,11 +3,67 @@
 #include <esp_wifi.h>
 #include <Preferences.h>
 #include <DHT.h>
-#include "common.h"
-#include "config.h"
 
+// ============================================================================
+// KONFIGURASI NODE 1 (Gabungan common.h + config.h)
+// ============================================================================
+#define PACKET_VERSION 1
+
+// Bitmask untuk field `flags` (uint16_t)
+#define FLAG_DHT_ERROR        (1 << 0)  // Bit 0: DHT22 NaN atau di luar rentang
+#define FLAG_GAS_WARMUP       (1 << 1)  // Bit 1: Gas atau baseline belum siap
+#define FLAG_GAS_ERROR        (1 << 2)  // Bit 2: Gas tidak sah / timeout warmup
+#define FLAG_SOIL_INVALID     (1 << 3)  // Bit 3: Sampel HW-390 tidak sah
+#define FLAG_LEVEL_INVALID    (1 << 4)  // Bit 4: Sampel water level tidak sah
+#define FLAG_SAMPLING_PARTIAL (1 << 5)  // Bit 5: Jumlah sampel kurang dari target
+
+// MAC Address ESP32 Node Utama (isi setelah cek WiFi.macAddress() di M1)
+static const uint8_t MAC_NODE_UTAMA[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+#define WIFI_CHANNEL          1         // Harus sama dengan Node Utama & WiFi
+
+// Pin Mapping Node 1
+#define PIN_N1_DHT            4         // DHT22 DATA (+ pull-up 10k ke 3V3 jika polos)
+#define PIN_N1_GAS_AO         34        // MQ-2 AO (lewat pembagi tegangan 10k/20k)
+#define PIN_N1_PIR            27        // PIR HC-SR501 OUT
+#define PIN_N1_BOOT_BTN       0         // Tombol BOOT bawaan (tahan 3 s = kalibrasi baseline)
+
+// Parameter Kalibrasi Gas MQ-2 (sesuaikan setelah uji M2)
+#define GAS_BASE_MIN          200       // Batas bawah rata-rata udara bersih
+#define GAS_BASE_MAX          1200      // Batas atas rata-rata udara bersih
+#define GAS_BASE_SIGMA_MAX    50.0f     // Simpangan baku maks udara bersih
+#define GAS_WARMUP_MS         120000UL  // 2 menit warm-up awal
+#define GAS_WARMUP_TIMEOUT_MS 300000UL  // 5 menit batas gagal warm-up
+
+// ============================================================================
+// STRUKTUR PAKET ESP-NOW (Harus identik dengan Node Utama)
+// ============================================================================
+typedef struct __attribute__((packed)) {
+    uint8_t  version;
+    uint8_t  node_id;    // 1 = Node Udara
+    uint32_t seq;        // Nomor urut paket per sesi
+    uint32_t uptime_ms;  // millis() saat paket dibuat
+    uint16_t flags;      // Bitmask status kesiapan / error
+} PacketHeader;
+
+typedef struct __attribute__((packed)) {
+    PacketHeader header;
+    float    temp_c;
+    float    rh;
+    uint16_t gas_raw;
+    uint16_t gas_baseline;
+    uint8_t  pir;         // 0 atau 1
+    uint16_t dht_age_ms;  // Umur pembacaan DHT22 terakhir (ms)
+} Node1Packet;
+
+struct GasBaselineData {
+    uint16_t value;
+    bool     valid;
+};
+
+// ============================================================================
+// OBJEK GLOBAL & RTOS HANDLES
+// ============================================================================
 #define DHTTYPE DHT22
-
 DHT dht(PIN_N1_DHT, DHTTYPE);
 Preferences prefs;
 
@@ -26,12 +82,7 @@ void OnDataSent(const wifi_tx_info_t *info, esp_now_send_status_t status) {
 // ============================================================================
 // HELPER BASELINE GAS (NVS)
 // ============================================================================
-struct GasBaselineData {
-    uint16_t value;
-    bool     valid;
-};
-
-GasBaselineData loadBaselineFromNVS() {
+struct GasBaselineData loadBaselineFromNVS() {
     GasBaselineData res = {0, false};
     prefs.begin("hg3_gas", true);
     uint16_t val = prefs.getUShort("base", 0);
@@ -66,7 +117,6 @@ void TaskSample(void *pv) {
     uint32_t last_dht_ok_ms = 0;
     bool     dht_ever_ok = false;
 
-    // Status baseline & warm-up gas
     GasBaselineData base = loadBaselineFromNVS();
     bool     gas_ready = false;
     bool     gas_error = false;
@@ -76,7 +126,6 @@ void TaskSample(void *pv) {
     uint16_t base_count = 0;
     uint32_t base_start_ms = 0;
 
-    // Tombol BOOT (GPIO0) untuk kalibrasi ulang manual (tahan 3 detik)
     uint32_t btn_press_start = 0;
     bool     btn_active = false;
 
@@ -120,7 +169,7 @@ void TaskSample(void *pv) {
                 base_sq_sum = 0;
                 base_count = 0;
                 base_start_ms = now;
-                btn_press_start = now + 10000; // Cegah re-trigger berulang
+                btn_press_start = now + 10000;
             }
         } else {
             btn_active = false;
@@ -135,8 +184,6 @@ void TaskSample(void *pv) {
                 flags |= FLAG_GAS_ERROR;
                 Serial.println("[N1] ERR-02: Timeout warm-up/baseline gas!");
             } else if (!measuring_base && base.valid) {
-                // Verifikasi NVS terhadap pembacaan udara acuan
-                // (Sederhana: cek rentang wajar saat selesai warm-up)
                 gas_ready = true;
                 Serial.printf("[N1] Baseline NVS dipakai: %u\n", base.value);
             } else {
@@ -165,7 +212,6 @@ void TaskSample(void *pv) {
                         saveBaselineToNVS(base.value);
                         Serial.printf("[N1] Baseline baru diterima & disimpan: %u (sd=%.2f)\n", base.value, sd);
                     } else {
-                        // Tolak dan ulangi 60 s berikutnya (SC-10 / ERR-10)
                         Serial.printf("[N1] Baseline ditolak (mean=%.1f, sd=%.1f). Ulangi...\n", mean, sd);
                         base_sum = 0;
                         base_sq_sum = 0;
@@ -192,6 +238,9 @@ void TaskSample(void *pv) {
         pkt.gas_baseline     = base.valid ? base.value : 0;
         pkt.pir              = pir;
         pkt.dht_age_ms       = dht_ever_ok ? (uint16_t)min((uint32_t)65535, now - last_dht_ok_ms) : 65535;
+
+        Serial.printf("[N1] Suhu: %.1f C | RH: %.1f %% | Gas: %u | PIR: %u | Flags: 0x%02X\n",
+                      last_temp, last_rh, gas_raw, pir, flags);
 
         xQueueOverwrite(q_tx, &pkt);
     }
@@ -247,7 +296,6 @@ void setup() {
     peer.encrypt = false;
     esp_now_add_peer(&peer);
 
-    // Queue depth 1 dengan xQueueOverwrite agar paket selalu terbaru
     q_tx = xQueueCreate(1, sizeof(Node1Packet));
 
     xTaskCreatePinnedToCore(TaskSample, "N1_Sample", 4096, NULL, 3, NULL, 1);
