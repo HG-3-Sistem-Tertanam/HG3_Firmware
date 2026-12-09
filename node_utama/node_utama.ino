@@ -52,11 +52,14 @@ static const uint8_t MAC_NODE_UTAMA[6] = {0x88, 0x57, 0x21, 0x95, 0x2B, 0x48};
 // Pin Mapping Node Utama (Aktuator & LCD I2C)
 #define PIN_MAIN_SDA          21
 #define PIN_MAIN_SCL          22
-#define PIN_MAIN_FAN_PWM      26        // MOSFET Fan (PWM)
-#define PIN_MAIN_PUMP         25        // MOSFET Pompa (ON/OFF)
+#define PIN_MAIN_FAN_PWM      26        // Relay / MOSFET Fan
+#define PIN_MAIN_PUMP         25        // Relay / MOSFET Pompa (ON/OFF)
 #define PIN_MAIN_SERVO        18        // Servo SG90
 #define PIN_MAIN_BUZZER       23        // Buzzer via NPN
 #define PIN_MAIN_BOOT_BTN     0         // Tombol BOOT bawaan (tekan <1 s = mute)
+
+// Driver Aktuator: 1 = Modul Relay Active-LOW (LOW=ON, HIGH=OFF), 0 = MOSFET
+#define USE_RELAY_ACTIVE_LOW  1
 
 // Ambang & Parameter Kontrol (isi hasil kalibrasi M2 di sini)
 #define TEMP_HYST_ON          30.0f     // Fan & Servo ON
@@ -464,7 +467,7 @@ void TaskHealth(void *pv) {
         xSemaphoreTake(stateMutex, portMAX_DELAY);
 
         if (g_state.n1_online && (now - g_state.n1_last_rx_ms >= NODE_TIMEOUT_MS)) {
-            g_state.n1_online     = false;
+            g_state.n1_      = false;
             g_state.temp_failsafe = true;
             g_state.degraded      = true;
             if (g_state.status < STATUS_WARNING) g_state.status = STATUS_WARNING;
@@ -521,8 +524,12 @@ void TaskAktuator(void *pv) {
         bool is_muted = g_state.muted;
         xSemaphoreGive(stateMutex);
 
-        // 1. Terapkan Fan PWM & Servo
+        // 1. Terapkan Fan & Servo
+#if USE_RELAY_ACTIVE_LOW
+        digitalWrite(PIN_MAIN_FAN_PWM, (fan_pct > 0) ? LOW : HIGH);
+#else
         ledcWrite(PIN_MAIN_FAN_PWM, map(fan_pct, 0, 100, 0, 255));
+#endif
         flapServo.write(srv_deg);
 
         // 2. Terapkan Interlock Pompa (4 syarat wajib ON; bahaya langsung OFF)
@@ -538,7 +545,11 @@ void TaskAktuator(void *pv) {
             pump_state = false;
             pump_last_change_ms = now;
         }
+#if USE_RELAY_ACTIVE_LOW
+        digitalWrite(PIN_MAIN_PUMP, pump_state ? LOW : HIGH);
+#else
         digitalWrite(PIN_MAIN_PUMP, pump_state ? HIGH : LOW);
+#endif
 
         // 3. Terapkan Buzzer
         bool buz = want_buzzer && !is_muted;
@@ -759,13 +770,19 @@ void setup() {
 
     // Output aman saat boot (SC-01): Pompa OFF, Buzzer OFF, Fan ON, Servo buka
     pinMode(PIN_MAIN_PUMP, OUTPUT);
-    digitalWrite(PIN_MAIN_PUMP, LOW);
     pinMode(PIN_MAIN_BUZZER, OUTPUT);
     digitalWrite(PIN_MAIN_BUZZER, LOW);
     pinMode(PIN_MAIN_BOOT_BTN, INPUT_PULLUP);
 
+#if USE_RELAY_ACTIVE_LOW
+    digitalWrite(PIN_MAIN_PUMP, HIGH);    // Relay Active-LOW: HIGH = Pompa OFF
+    pinMode(PIN_MAIN_FAN_PWM, OUTPUT);
+    digitalWrite(PIN_MAIN_FAN_PWM, LOW);  // Relay Active-LOW: LOW = Fan ON aman saat boot
+#else
+    digitalWrite(PIN_MAIN_PUMP, LOW);     // MOSFET: LOW = Pompa OFF
     ledcAttach(PIN_MAIN_FAN_PWM, 25000, 8);
-    ledcWrite(PIN_MAIN_FAN_PWM, 255); // Fan ON aman saat boot
+    ledcWrite(PIN_MAIN_FAN_PWM, 255);     // MOSFET: Fan ON aman saat boot
+#endif
 
     flapServo.attach(PIN_MAIN_SERVO);
     flapServo.write(90);              // Flap terbuka aman saat boot
