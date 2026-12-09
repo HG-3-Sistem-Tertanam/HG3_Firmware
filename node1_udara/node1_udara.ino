@@ -28,7 +28,7 @@ static const uint8_t MAC_NODE_UTAMA[6] = {0x88, 0x57, 0x21, 0x95, 0x2B, 0x48};
 #define PIN_N1_BOOT_BTN       0         // Tombol BOOT bawaan (tahan 3 s = kalibrasi baseline)
 
 // Parameter Kalibrasi Gas MQ-2 (sesuaikan setelah uji M2)
-#define GAS_BASE_MIN          200       // Batas bawah rata-rata udara bersih
+#define GAS_BASE_MIN          10        // Batas bawah rata-rata udara bersih (disesuaikan dgn MQ-2 aktual)
 #define GAS_BASE_MAX          1200      // Batas atas rata-rata udara bersih
 #define GAS_BASE_SIGMA_MAX    50.0f     // Simpangan baku maks udara bersih
 #define GAS_WARMUP_MS         120000UL  // 2 menit warm-up awal
@@ -125,6 +125,7 @@ void TaskSample(void *pv) {
     uint64_t base_sq_sum = 0;
     uint16_t base_count = 0;
     uint32_t base_start_ms = 0;
+    uint32_t cal_timeout_ref = 0;
 
     uint32_t btn_press_start = 0;
     bool     btn_active = false;
@@ -165,10 +166,12 @@ void TaskSample(void *pv) {
                 Serial.println("[N1] BOOT ditahan 3s -> Mulai kalibrasi ulang baseline...");
                 measuring_base = true;
                 gas_ready = false;
+                gas_error = false;
                 base_sum = 0;
                 base_sq_sum = 0;
                 base_count = 0;
                 base_start_ms = now;
+                cal_timeout_ref = now;
                 btn_press_start = now + 10000;
             }
         } else {
@@ -179,7 +182,7 @@ void TaskSample(void *pv) {
         if (now < GAS_WARMUP_MS) {
             flags |= FLAG_GAS_WARMUP;
         } else if (!gas_ready && !gas_error) {
-            if (now > GAS_WARMUP_TIMEOUT_MS) {
+            if (now - cal_timeout_ref > GAS_WARMUP_TIMEOUT_MS) {
                 gas_error = true;
                 flags |= FLAG_GAS_ERROR;
                 Serial.println("[N1] ERR-02: Timeout warm-up/baseline gas!");

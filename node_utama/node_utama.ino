@@ -78,7 +78,7 @@ static const uint8_t MAC_NODE_UTAMA[6] = {0x88, 0x57, 0x21, 0x95, 0x2B, 0x48};
 #define SOIL_WET_THRESH       1000      // Ambang mulai dianggap lembap (M_wet)
 #define SOIL_DRY_THRESH       2200      // Ambang pulih kering (M_dry)
 #define WATER_LOW_THRESH      800       // Ambang pompa langsung OFF (W_low)
-#define WATER_RECOVER_THRESH  1400      // Ambang izin pompa ON kembali (W_recover)
+#define WATER_RECOVER_THRESH  1150      // Ambang izin pompa ON kembali (W_recover)
 
 // Waktu & Debounce
 #define NODE_TIMEOUT_MS       10000UL   // 10 s tidak ada paket -> node offline
