@@ -62,8 +62,8 @@ HG3_Firmware/
 ### Node Sensor 1 (Udara, Gas, PIR)
 | Komponen | Pin Modul | GPIO ESP32 | Arah | Catatan Pemasangan |
 | :--- | :--- | :---: | :--- | :--- |
-| **DHT22** | `DATA` | `4` | Input | Pasang resistor pull-up `10 kΩ` ke `3V3` bila memakai sensor polos 4 pin (modul 3 pin umumnya sudah punya). |
-| **Gas MQ-2** | `AO` | `34` | Analog (ADC1) | Heater dicatu `5 V`. Output `AO` **wajib lewat pembagi tegangan `10 kΩ / 20 kΩ`** agar tegangan ke `GPIO34` `≤ 3,3 V`. |
+| **DHT22** | `DATA` | `15` (`D15`) | Input | Catu `3V3` & `GND`. Pasang resistor pull-up `10 kΩ` ke `3V3` bila memakai sensor polos 4 pin (modul 3 pin umumnya sudah punya). |
+| **Gas MQ-2** | `AO` | `34` | Analog (ADC1) | Heater dicatu `5 V (VIN)`. Output `AO` **wajib lewat pembagi tegangan `10 kΩ / 20 kΩ`** (atau `10 kΩ` + `10 kΩ` seri) agar tegangan ke `GPIO34` `≤ 3,3 V`. |
 | **PIR HC-SR501** | `OUT` | `27` | Input | Catu `5 V`. Ukur tegangan `OUT` di M1 sebelum disambung (`≤ 3,3 V`). Setel trimpot `Time` & `Sens` minimum dulu. |
 | **Tombol Kalibrasi** | `BOOT` | `0` | Input | Bawaan papan ESP32 (`INPUT_PULLUP`). Tahan **3 detik** (setelah warm-up) untuk ukur ulang baseline gas. |
 

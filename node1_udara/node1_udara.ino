@@ -22,7 +22,7 @@ static const uint8_t MAC_NODE_UTAMA[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 #define WIFI_CHANNEL          1         // Harus sama dengan Node Utama & WiFi
 
 // Pin Mapping Node 1
-#define PIN_N1_DHT            4         // DHT22 DATA (+ pull-up 10k ke 3V3 jika polos)
+#define PIN_N1_DHT            15         // DHT22 DATA (+ pull-up 10k ke 3V3 jika polos)
 #define PIN_N1_GAS_AO         34        // MQ-2 AO (lewat pembagi tegangan 10k/20k)
 #define PIN_N1_PIR            27        // PIR HC-SR501 OUT
 #define PIN_N1_BOOT_BTN       0         // Tombol BOOT bawaan (tahan 3 s = kalibrasi baseline)
