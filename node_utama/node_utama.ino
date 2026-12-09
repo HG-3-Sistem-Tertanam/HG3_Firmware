@@ -483,6 +483,18 @@ void TaskHealth(void *pv) {
     }
 }
 
+// Helper Relay 5V Active-LOW pada ESP32 3.3V:
+// ON  = OUTPUT LOW (tarik ke GND)
+// OFF = INPUT / High-Z (putus arus agar 5V-3.3V tidak bikin relay nyangkut ON)
+inline void setRelayActiveLow(uint8_t pin, bool on) {
+    if (on) {
+        pinMode(pin, OUTPUT);
+        digitalWrite(pin, LOW);
+    } else {
+        pinMode(pin, INPUT);
+    }
+}
+
 // ============================================================================
 // TASK AKTUATOR (Core 1, Prioritas 4, 100 ms) - Hanya task ini menulis pin!
 // ============================================================================
@@ -526,7 +538,7 @@ void TaskAktuator(void *pv) {
 
         // 1. Terapkan Fan & Servo
 #if USE_RELAY_ACTIVE_LOW
-        digitalWrite(PIN_MAIN_FAN_PWM, (fan_pct > 0) ? LOW : HIGH);
+        setRelayActiveLow(PIN_MAIN_FAN_PWM, (fan_pct > 0));
 #else
         ledcWrite(PIN_MAIN_FAN_PWM, map(fan_pct, 0, 100, 0, 255));
 #endif
@@ -541,12 +553,12 @@ void TaskAktuator(void *pv) {
         } else if (cool_req && !pump_state && (now - pump_last_change_ms >= PUMP_MIN_OFF_MS)) {
             pump_state = true;
             pump_last_change_ms = now;
-        } else if (g_state.water_low) {
+        } else if (!cool_req && pump_state && (now - pump_last_change_ms >= PUMP_MIN_ON_MS)) {
             pump_state = false;
             pump_last_change_ms = now;
         }
 #if USE_RELAY_ACTIVE_LOW
-        digitalWrite(PIN_MAIN_PUMP, pump_state ? LOW : HIGH);
+        setRelayActiveLow(PIN_MAIN_PUMP, pump_state);
 #else
         digitalWrite(PIN_MAIN_PUMP, pump_state ? HIGH : LOW);
 #endif
@@ -769,19 +781,18 @@ void setup() {
     Serial.begin(115200);
 
     // Output aman saat boot (SC-01): Pompa OFF, Buzzer OFF, Fan ON, Servo buka
-    pinMode(PIN_MAIN_PUMP, OUTPUT);
     pinMode(PIN_MAIN_BUZZER, OUTPUT);
     digitalWrite(PIN_MAIN_BUZZER, LOW);
     pinMode(PIN_MAIN_BOOT_BTN, INPUT_PULLUP);
 
 #if USE_RELAY_ACTIVE_LOW
-    digitalWrite(PIN_MAIN_PUMP, HIGH);    // Relay Active-LOW: HIGH = Pompa OFF
-    pinMode(PIN_MAIN_FAN_PWM, OUTPUT);
-    digitalWrite(PIN_MAIN_FAN_PWM, LOW);  // Relay Active-LOW: LOW = Fan ON aman saat boot
+    setRelayActiveLow(PIN_MAIN_PUMP, false);    // Pompa OFF saat boot
+    setRelayActiveLow(PIN_MAIN_FAN_PWM, true);  // Fan ON aman saat boot
 #else
-    digitalWrite(PIN_MAIN_PUMP, LOW);     // MOSFET: LOW = Pompa OFF
+    pinMode(PIN_MAIN_PUMP, OUTPUT);
+    digitalWrite(PIN_MAIN_PUMP, LOW);           // MOSFET: LOW = Pompa OFF
     ledcAttach(PIN_MAIN_FAN_PWM, 25000, 8);
-    ledcWrite(PIN_MAIN_FAN_PWM, 255);     // MOSFET: Fan ON aman saat boot
+    ledcWrite(PIN_MAIN_FAN_PWM, 255);           // MOSFET: Fan ON aman saat boot
 #endif
 
     flapServo.attach(PIN_MAIN_SERVO);
