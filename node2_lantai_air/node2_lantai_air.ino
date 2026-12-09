@@ -16,7 +16,7 @@
 #define FLAG_SAMPLING_PARTIAL (1 << 5)  // Bit 5: Jumlah sampel kurang dari target
 
 // MAC Address ESP32 Node Utama (isi setelah cek WiFi.macAddress() di M1)
-static const uint8_t MAC_NODE_UTAMA[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+static const uint8_t MAC_NODE_UTAMA[6] = {0x88, 0x57, 0x21, 0x95, 0x2B, 0x48};
 #define WIFI_CHANNEL          1         // Harus sama dengan Node Utama & WiFi
 
 // Pin Mapping Node 2 (Lantai & Tandon)

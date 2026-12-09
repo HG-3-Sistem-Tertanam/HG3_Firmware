@@ -5,7 +5,7 @@
 // KONFIGURASI JARINGAN & HARDWARE (ISI SETELAH CEK M1)
 // ============================================================================
 // MAC Address ESP32 Node Utama (cek pakai WiFi.macAddress() di M1)
-static const uint8_t MAC_NODE_UTAMA[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+static const uint8_t MAC_NODE_UTAMA[6] = {0x88, 0x57, 0x21, 0x95, 0x2B, 0x48};
 
 #define WIFI_CHANNEL        1      // Harus sama antara WiFi router & ESP-NOW
 #define LCD_I2C_ADDR        0x27   // Cek pakai I2C scanner di M1 (umumnya 0x27 atau 0x3F)

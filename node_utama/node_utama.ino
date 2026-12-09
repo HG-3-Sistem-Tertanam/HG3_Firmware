@@ -5,14 +5,162 @@
 #include <LiquidCrystal_I2C.h>
 #include <ESP32Servo.h>
 #include <PubSubClient.h>
-#include "common.h"
-#include "config.h"
-#include "state_types.h"
+// ============================================================================
+// KONFIGURASI & KONTRAK DATA (Gabungan common.h + config.h + state_types.h)
+// ============================================================================
+#define PACKET_VERSION 1
+
+// Bitmask untuk field `flags` (uint16_t)
+#define FLAG_DHT_ERROR        (1 << 0)  // Bit 0: DHT22 NaN atau di luar rentang
+#define FLAG_GAS_WARMUP       (1 << 1)  // Bit 1: Gas atau baseline belum siap
+#define FLAG_GAS_ERROR        (1 << 2)  // Bit 2: Gas tidak sah / timeout warmup
+#define FLAG_SOIL_INVALID     (1 << 3)  // Bit 3: Sampel HW-390 tidak sah
+#define FLAG_LEVEL_INVALID    (1 << 4)  // Bit 4: Sampel water level tidak sah
+#define FLAG_SAMPLING_PARTIAL (1 << 5)  // Bit 5: Jumlah sampel kurang dari target
+
+typedef struct __attribute__((packed)) {
+    uint8_t  version;
+    uint8_t  node_id;    // 1 = Node Udara, 2 = Node Lantai & Air
+    uint32_t seq;        // Nomor urut paket per sesi
+    uint32_t uptime_ms;  // millis() saat paket dibuat
+    uint16_t flags;      // Bitmask status kesiapan / error
+} PacketHeader;
+
+typedef struct __attribute__((packed)) {
+    PacketHeader header;
+    float    temp_c;
+    float    rh;
+    uint16_t gas_raw;
+    uint16_t gas_baseline;
+    uint8_t  pir;         // 0 atau 1
+    uint16_t dht_age_ms;  // Umur pembacaan DHT22 terakhir (ms)
+} Node1Packet;
+
+typedef struct __attribute__((packed)) {
+    PacketHeader header;
+    uint16_t soil_adc;    // Rata-rata ADC HW-390 per 1 s
+    uint16_t level_adc;   // Rata-rata ADC water level per 1 s
+    uint16_t soil_n;      // Jumlah sampel valid soil
+    uint16_t level_n;     // Jumlah sampel valid level
+} Node2Packet;
+
+// Jaringan & Hardware Node Utama
+static const uint8_t MAC_NODE_UTAMA[6] = {0x88, 0x57, 0x21, 0x95, 0x2B, 0x48};
+#define WIFI_CHANNEL          1         // Harus sama antara WiFi router & ESP-NOW
+#define LCD_I2C_ADDR          0x27      // Umumnya 0x27 atau 0x3F
+
+// Pin Mapping Node Utama (Aktuator & LCD I2C)
+#define PIN_MAIN_SDA          21
+#define PIN_MAIN_SCL          22
+#define PIN_MAIN_FAN_PWM      26        // MOSFET Fan (PWM)
+#define PIN_MAIN_PUMP         25        // MOSFET Pompa (ON/OFF)
+#define PIN_MAIN_SERVO        18        // Servo SG90
+#define PIN_MAIN_BUZZER       23        // Buzzer via NPN
+#define PIN_MAIN_BOOT_BTN     0         // Tombol BOOT bawaan (tekan <1 s = mute)
+
+// Ambang & Parameter Kontrol (isi hasil kalibrasi M2 di sini)
+#define TEMP_HYST_ON          30.0f     // Fan & Servo ON
+#define TEMP_HYST_OFF         28.0f     // Fan & Servo OFF
+#define TEMP_PROP_SET         28.0f     // Setpoint proporsional
+#define TEMP_PROP_FULL        36.0f     // Duty 100%
+#define FAN_MIN_PWM_PCT       30        // Minimum duty agar fan tidak stall
+
+// Gas (MQ-2, satuan ADC): G_WARN_OFF < G_WARN_ON < G_ALARM_OFF < G_ALARM_ON
+#define GAS_WARN_OFF          1350
+#define GAS_WARN_ON           1500
+#define GAS_ALARM_OFF         1900
+#define GAS_ALARM_ON          2200
+
+// Lantai (HW-390, satuan ADC) & Reservoir (ARD2-3025, satuan ADC)
+#define SOIL_WET_THRESH       2200      // Ambang mulai dianggap lembap (M_wet)
+#define SOIL_DRY_THRESH       2600      // Ambang pulih kering (M_dry)
+#define WATER_LOW_THRESH      800       // Ambang pompa langsung OFF (W_low)
+#define WATER_RECOVER_THRESH  1100      // Ambang izin pompa ON kembali (W_recover)
+
+// Waktu & Debounce
+#define NODE_TIMEOUT_MS       10000UL   // 10 s tidak ada paket -> node offline
+#define RECOVERY_HOLD_MS      10000UL   // 10 s kondisi aman sebelum turun status
+#define PUMP_MIN_ON_MS        5000UL    // Minimum pompa ON (kecuali kondisi bahaya)
+#define PUMP_MIN_OFF_MS       5000UL    // Minimum pompa OFF
+#define MUTE_DURATION_MS      60000UL   // Lama mute buzzer
+#define BTN_DEBOUNCE_MS       40UL      // Debounce tombol BOOT
+#define TRIG_COUNT_REQUIRED   3         // 3 paket baru berturut-turut untuk aktivasi
+
+// State Types
+enum SystemStatus : uint8_t {
+    STATUS_WARMUP  = 0,
+    STATUS_NORMAL  = 1,
+    STATUS_WARNING = 2,
+    STATUS_ALARM   = 3
+};
+
+enum ControlMode : uint8_t {
+    MODE_HYSTERESIS   = 0,
+    MODE_PROPORTIONAL = 1
+};
+
+typedef struct {
+    uint8_t  raw[64];
+    uint16_t len;
+    uint32_t rx_ms;
+} RxPacketItem;
+
+typedef struct {
+    SystemStatus status;
+    bool         degraded;
+    ControlMode  mode;
+
+    bool     n1_online;
+    bool     n2_online;
+    uint32_t n1_last_rx_ms;
+    uint32_t n2_last_rx_ms;
+    uint32_t n1_last_seq;
+    uint32_t n2_last_seq;
+    uint32_t n1_last_uptime;
+    uint32_t n2_last_uptime;
+    bool     mqtt_connected;
+
+    float    temp_c;
+    float    rh;
+    uint8_t  pir;
+    bool     temp_valid;
+    bool     cooling_req;
+    bool     temp_failsafe;
+
+    uint16_t gas_raw;
+    uint16_t gas_baseline;
+    bool     gas_ready;
+    bool     gas_error;
+    bool     gas_warning;
+    bool     gas_alarm;
+
+    uint16_t soil_adc;
+    bool     soil_valid;
+    bool     floor_wet;
+
+    uint16_t level_adc;
+    bool     level_valid;
+    bool     water_low;
+    bool     level_interlock;
+
+    uint8_t  fan_duty_pct;
+    uint8_t  servo_deg;
+    bool     pump_on;
+    bool     buzzer_on;
+    bool     muted;
+    uint32_t mute_until_ms;
+} SystemState;
 
 #if __has_include("secrets.h")
   #include "secrets.h"
 #else
-  #include "secrets.example.h"
+  #define WIFI_SSID       "NAMA_WIFI_DISINI"
+  #define WIFI_PASSWORD   "PASSWORD_WIFI_DISINI"
+  #define MQTT_HOST       "192.168.1.100"
+  #define MQTT_PORT       1883
+  #define MQTT_USER       ""
+  #define MQTT_PASSWORD   ""
+  #define MQTT_PREFIX     "hg3/serverroom/"
 #endif
 
 // Set ke 1 untuk Mode Uji injeksi serial (M3 / TC-03). WAJIB 0 saat demo!
