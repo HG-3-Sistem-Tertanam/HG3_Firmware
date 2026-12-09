@@ -278,10 +278,12 @@ void TaskEvaluasi(void *pv) {
 #endif
 
         uint32_t now = millis();
+        bool log_n1 = false, log_n2 = false;
         xSemaphoreTake(stateMutex, portMAX_DELAY);
 
         // --- Proses Node 1 ---
         if (got_n1 && acceptPacketSeq(p1.header.seq, p1.header.uptime_ms, g_state.n1_last_seq, g_state.n1_last_uptime)) {
+            log_n1 = true;
             g_state.n1_online     = true;
             g_state.n1_last_rx_ms = now;
             g_state.pir           = p1.pir;
@@ -350,6 +352,7 @@ void TaskEvaluasi(void *pv) {
 
         // --- Proses Node 2 ---
         if (got_n2 && acceptPacketSeq(p2.header.seq, p2.header.uptime_ms, g_state.n2_last_seq, g_state.n2_last_uptime)) {
+            log_n2 = true;
             g_state.n2_online     = true;
             g_state.n2_last_rx_ms = now;
 
@@ -453,6 +456,15 @@ void TaskEvaluasi(void *pv) {
         }
 
         xSemaphoreGive(stateMutex);
+
+        if (log_n1) {
+            Serial.printf("[RX N1] seq=%lu | T=%.1f C | RH=%.1f %% | Gas=%u (base=%u) | PIR=%u | flags=0x%02X\n",
+                          p1.header.seq, p1.temp_c, p1.rh, p1.gas_raw, p1.gas_baseline, p1.pir, p1.header.flags);
+        }
+        if (log_n2) {
+            Serial.printf("[RX N2] seq=%lu | Soil=%u (n=%u) | Level=%u (n=%u) | flags=0x%02X\n",
+                          p2.header.seq, p2.soil_adc, p2.soil_n, p2.level_adc, p2.level_n, p2.header.flags);
+        }
     }
 }
 
@@ -670,9 +682,11 @@ void TaskDisplay(void *pv) {
     for (;;) {
         vTaskDelayUntil(&lastWake, pdMS_TO_TICKS(500));
         uint32_t now = millis();
+        bool do_serial_summary = false;
         if (now - last_page_ms >= 2000UL) {
             page = (page + 1) % 3;
             last_page_ms = now;
+            do_serial_summary = true;
         }
 
         xSemaphoreTake(stateMutex, portMAX_DELAY);
@@ -687,6 +701,36 @@ void TaskDisplay(void *pv) {
         lcd.print(l1);
         lcd.setCursor(0, 1);
         lcd.print(l2);
+
+        // Ringkasan debug lengkap ke Serial Monitor tiap 2 detik
+        if (do_serial_summary) {
+            const char *stName = "WARMUP";
+            if (s.status == STATUS_NORMAL)       stName = "NORMAL";
+            else if (s.status == STATUS_WARNING) stName = "WARNING";
+            else if (s.status == STATUS_ALARM)   stName = "ALARM";
+
+            Serial.println("================ [STATUS NODE UTAMA] ================");
+            Serial.printf("LCD L1 : [%s]\n", l1);
+            Serial.printf("LCD L2 : [%s]\n", l2);
+            Serial.printf("State  : %s | Degraded=%s | Mode=%s | WiFi=%s (ch=%d) | MQTT=%s\n",
+                          stName, s.degraded ? "YES" : "NO",
+                          s.mode == MODE_HYSTERESIS ? "HIS" : "PRO",
+                          WiFi.status() == WL_CONNECTED ? "OK" : "NO", WiFi.channel(),
+                          s.mqtt_connected ? "OK" : "NO");
+            Serial.printf("Node 1 : %s | T=%.1fC RH=%.0f%% (valid=%u,fs=%u) | Gas=%u (rdy=%u,warn=%u,alrm=%u) | PIR=%u\n",
+                          s.n1_online ? "ONLINE " : "OFFLINE",
+                          s.temp_c, s.rh, s.temp_valid, s.temp_failsafe,
+                          s.gas_raw, s.gas_ready, s.gas_warning, s.gas_alarm, s.pir);
+            Serial.printf("Node 2 : %s | Soil=%u (valid=%u,wet=%u) | Level=%u (valid=%u,low=%u,lock=%u)\n",
+                          s.n2_online ? "ONLINE " : "OFFLINE",
+                          s.soil_adc, s.soil_valid, s.floor_wet,
+                          s.level_adc, s.level_valid, s.water_low, s.level_interlock);
+            Serial.printf("Aktuat : Fan=%u%% | Servo=%udeg | Pump=%s | Buzzer=%s (mute=%u)\n",
+                          s.fan_duty_pct, s.servo_deg,
+                          s.pump_on ? "ON" : "OFF",
+                          s.buzzer_on ? "ON" : "OFF", s.muted);
+            Serial.println("=====================================================");
+        }
     }
 }
 
