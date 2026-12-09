@@ -75,10 +75,10 @@ static const uint8_t MAC_NODE_UTAMA[6] = {0x88, 0x57, 0x21, 0x95, 0x2B, 0x48};
 #define GAS_ALARM_ON          2200
 
 // Lantai (HW-390, satuan ADC) & Reservoir (ARD2-3025, satuan ADC)
-#define SOIL_WET_THRESH       2200      // Ambang mulai dianggap lembap (M_wet)
-#define SOIL_DRY_THRESH       2600      // Ambang pulih kering (M_dry)
+#define SOIL_WET_THRESH       1000      // Ambang mulai dianggap lembap (M_wet)
+#define SOIL_DRY_THRESH       2200      // Ambang pulih kering (M_dry)
 #define WATER_LOW_THRESH      800       // Ambang pompa langsung OFF (W_low)
-#define WATER_RECOVER_THRESH  1100      // Ambang izin pompa ON kembali (W_recover)
+#define WATER_RECOVER_THRESH  1400      // Ambang izin pompa ON kembali (W_recover)
 
 // Waktu & Debounce
 #define NODE_TIMEOUT_MS       10000UL   // 10 s tidak ada paket -> node offline
@@ -541,7 +541,7 @@ void TaskAktuator(void *pv) {
         } else if (cool_req && !pump_state && (now - pump_last_change_ms >= PUMP_MIN_OFF_MS)) {
             pump_state = true;
             pump_last_change_ms = now;
-        } else if (!cool_req && pump_state && (now - pump_last_change_ms >= PUMP_MIN_ON_MS)) {
+        } else if (g_state.water_low) {
             pump_state = false;
             pump_last_change_ms = now;
         }
