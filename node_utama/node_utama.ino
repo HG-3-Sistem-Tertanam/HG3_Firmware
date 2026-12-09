@@ -552,6 +552,91 @@ void TaskAktuator(void *pv) {
 }
 
 // ============================================================================
+// HELPER FORMAT TAMPILAN LCD 16x2
+// ============================================================================
+// Fungsi lama (disimpan untuk nanti bila ingin kembali ke tampilan prioritas penuh)
+void formatLcdLegacy(const SystemState &s, uint8_t page, char *l1, char *l2) {
+    if (s.gas_alarm) {
+        snprintf(l1, 17, "ALARM GAS!      ");
+        snprintf(l2, 17, s.muted ? "MUTE (ALARM ON) " : "Buzzer ON       ");
+    } else if (s.gas_warning) {
+        snprintf(l1, 17, "GAS WARNING     ");
+        snprintf(l2, 17, "ADC:%4u        ", s.gas_raw);
+    } else if (s.water_low) {
+        snprintf(l1, 17, "AIR RENDAH      ");
+        snprintf(l2, 17, "Pompa OFF       ");
+    } else if (!s.n2_online) {
+        snprintf(l1, 17, "N2 OFFLINE      ");
+        snprintf(l2, 17, "Pompa OFF       ");
+    } else if (!s.n1_online) {
+        snprintf(l1, 17, "N1 OFFLINE      ");
+        snprintf(l2, 17, "Fan ON          ");
+    } else if (!s.gas_ready) {
+        snprintf(l1, 17, "WARMUP          ");
+        snprintf(l2, 17, "GAS BELUM SIAP  ");
+    } else if (s.floor_wet) {
+        snprintf(l1, 17, "LANTAI LEMBAP   ");
+        snprintf(l2, 17, "WARNING         ");
+    } else {
+        if (page == 0) {
+            snprintf(l1, 17, "T:%4.1fC RH:%2.0f%% ", s.temp_c, s.rh);
+            snprintf(l2, 17, "Gas:OK PIR:%u    ", s.pir);
+        } else if (page == 1) {
+            snprintf(l1, 17, "Lantai:KERING   ");
+            snprintf(l2, 17, "Air:OK Pompa:%s", s.pump_on ? "ON " : "OFF");
+        } else {
+            snprintf(l1, 17, "Mode:%s MQTT:%s",
+                     s.mode == MODE_HYSTERESIS ? "HIS" : "PRO",
+                     s.mqtt_connected ? "OK " : "NO ");
+            snprintf(l2, 17, "                ");
+        }
+    }
+}
+
+// Fungsi baru (Opsi 2): Baris 1 selalu tampilkan N1, N2 & State; Baris 2 penyebab/data
+void formatLcdStatusBar(const SystemState &s, uint8_t page, char *l1, char *l2) {
+    const char *stStr = "WARM";
+    if (s.status == STATUS_NORMAL)       stStr = "NORM";
+    else if (s.status == STATUS_WARNING) stStr = "WARN";
+    else if (s.status == STATUS_ALARM)   stStr = "ALRM";
+
+    snprintf(l1, 17, "N1:%s N2:%s %s",
+             s.n1_online ? "ON" : "OF",
+             s.n2_online ? "ON" : "OF",
+             stStr);
+
+    if (s.gas_alarm) {
+        snprintf(l2, 17, s.muted ? "GAS ALARM! MUTE " : "GAS ALARM! BUZ:1");
+    } else if (!s.n1_online && !s.n2_online) {
+        snprintf(l2, 17, "N1&N2 OFFLINE   ");
+    } else if (!s.n1_online) {
+        snprintf(l2, 17, "N1 OFFLINE F:ON ");
+    } else if (!s.n2_online) {
+        snprintf(l2, 17, "N2 OFFLINE P:OFF");
+    } else if (s.water_low) {
+        snprintf(l2, 17, "AIR RENDAH P:OFF");
+    } else if (s.gas_warning) {
+        snprintf(l2, 17, "GAS WARN G:%4u ", s.gas_raw);
+    } else if (s.floor_wet) {
+        snprintf(l2, 17, "LANTAI LEMBAP   ");
+    } else if (s.degraded) {
+        snprintf(l2, 17, "SENSOR ERR (DEG)");
+    } else if (!s.gas_ready) {
+        snprintf(l2, 17, "GAS BELUM SIAP  ");
+    } else {
+        if (page == 0) {
+            snprintf(l2, 17, "T:%4.1fC RH:%2.0f P%u", s.temp_c, s.rh, s.pir);
+        } else if (page == 1) {
+            snprintf(l2, 17, "S:%4u L:%4u   ", s.soil_adc, s.level_adc);
+        } else {
+            snprintf(l2, 17, "G:%4u F:%u P%u M%u",
+                     s.gas_raw, s.fan_duty_pct > 0 ? 1 : 0,
+                     s.pump_on ? 1 : 0, s.mqtt_connected ? 1 : 0);
+        }
+    }
+}
+
+// ============================================================================
 // TASK DISPLAY LCD 16x2 (Core 1, Prioritas 2, 500 ms)
 // ============================================================================
 void TaskDisplay(void *pv) {
@@ -572,42 +657,8 @@ void TaskDisplay(void *pv) {
         xSemaphoreGive(stateMutex);
 
         char l1[17], l2[17];
-        if (s.gas_alarm) {
-            snprintf(l1, 17, "ALARM GAS!      ");
-            snprintf(l2, 17, s.muted ? "MUTE (ALARM ON) " : "Buzzer ON       ");
-        } else if (s.gas_warning) {
-            snprintf(l1, 17, "GAS WARNING     ");
-            snprintf(l2, 17, "ADC:%4u        ", s.gas_raw);
-        } else if (s.water_low) {
-            snprintf(l1, 17, "AIR RENDAH      ");
-            snprintf(l2, 17, "Pompa OFF       ");
-        } else if (!s.n2_online) {
-            snprintf(l1, 17, "N2 OFFLINE      ");
-            snprintf(l2, 17, "Pompa OFF       ");
-        } else if (!s.n1_online) {
-            snprintf(l1, 17, "N1 OFFLINE      ");
-            snprintf(l2, 17, "Fan ON          ");
-        } else if (!s.gas_ready) {
-            snprintf(l1, 17, "WARMUP          ");
-            snprintf(l2, 17, "GAS BELUM SIAP  ");
-        } else if (s.floor_wet) {
-            snprintf(l1, 17, "LANTAI LEMBAP   ");
-            snprintf(l2, 17, "WARNING         ");
-        } else {
-            // Normal: 3 halaman bergilir
-            if (page == 0) {
-                snprintf(l1, 17, "T:%4.1fC RH:%2.0f%% ", s.temp_c, s.rh);
-                snprintf(l2, 17, "Gas:OK PIR:%u    ", s.pir);
-            } else if (page == 1) {
-                snprintf(l1, 17, "Lantai:KERING   ");
-                snprintf(l2, 17, "Air:OK Pompa:%s", s.pump_on ? "ON " : "OFF");
-            } else {
-                snprintf(l1, 17, "Mode:%s MQTT:%s",
-                         s.mode == MODE_HYSTERESIS ? "HIS" : "PRO",
-                         s.mqtt_connected ? "OK " : "NO ");
-                snprintf(l2, 17, "                ");
-            }
-        }
+        // Pakai formatLcdStatusBar (Opsi 2); ganti ke formatLcdLegacy() jika ingin kembali
+        formatLcdStatusBar(s, page, l1, l2);
 
         lcd.setCursor(0, 0);
         lcd.print(l1);
