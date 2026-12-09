@@ -467,7 +467,7 @@ void TaskHealth(void *pv) {
         xSemaphoreTake(stateMutex, portMAX_DELAY);
 
         if (g_state.n1_online && (now - g_state.n1_last_rx_ms >= NODE_TIMEOUT_MS)) {
-            g_state.n1_      = false;
+            g_state.n1_online     = false;
             g_state.temp_failsafe = true;
             g_state.degraded      = true;
             if (g_state.status < STATUS_WARNING) g_state.status = STATUS_WARNING;
