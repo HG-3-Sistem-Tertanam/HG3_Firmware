@@ -534,7 +534,7 @@ void TaskAktuator(void *pv) {
         } else if (cool_req && !pump_state && (now - pump_last_change_ms >= PUMP_MIN_OFF_MS)) {
             pump_state = true;
             pump_last_change_ms = now;
-        } else if (!cool_req && pump_state && (now - pump_last_change_ms >= PUMP_MIN_ON_MS)) {
+        } else if (g_state.water_low) {
             pump_state = false;
             pump_last_change_ms = now;
         }
